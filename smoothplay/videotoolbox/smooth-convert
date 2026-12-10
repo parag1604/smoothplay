@@ -1,0 +1,103 @@
+#!/bin/zsh
+# smooth-convert: convert a 24/25/30 fps video to 60 fps with Apple's
+# VideoToolbox ML frame interpolation, hardware HEVC encode, audio/subtitles copied.
+#
+#   smooth-convert <input> [output.mkv] [--quality] [--fps 60] [--start SEC] [--duration SEC]
+#                  [--max-height 1080] [--q 65] [--upscale auto|off|2|1.5] [--no-smooth]
+#
+# HDR10/HLG sources stay HDR (10-bit HEVC, BT.2020 + PQ/HLG tags).
+# --max-height downscales before interpolating (4K is ~3x slower than 1080p).
+# Low-resolution SDR sources are upscaled first with Apple's ML super resolution
+# (auto: up to 540p x2, up to 720p x1.5). --no-smooth upscales only (.upscaled.mkv).
+emulate -L zsh
+set -euo pipefail
+export PATH="/opt/homebrew/bin:$PATH"
+VT="${VT_SMOOTH:-${0:A:h}/vt-smooth}"
+VTU="${VT_UPSCALE:-${0:A:h}/vt-upscale}"
+
+in="" out="" quality="" fps="" ss=() dur=() maxh="" q=65 upscale=auto smooth=1
+while (( $# )); do
+  case "$1" in
+    --quality) quality=--quality ;;
+    --fps) fps="$2"; shift ;;
+    --start) ss=(-ss "$2"); shift ;;
+    --duration) dur=(-t "$2"); shift ;;
+    --max-height) maxh="$2"; shift ;;
+    --q) q="$2"; shift ;;
+    --upscale) upscale="$2"; shift ;;
+    --no-smooth) smooth=0 ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    *) if [[ -z "$in" ]]; then in="$1"; elif [[ -z "$out" ]]; then out="$1"; else echo "unexpected: $1" >&2; exit 2; fi ;;
+  esac
+  shift
+done
+[[ -n "$in" && -f "$in" ]] || { echo "usage: smooth-convert <input> [output.mkv] [options]" >&2; exit 2; }
+
+probe() { ffprobe -v error -select_streams v:0 -show_entries "stream=$1" -of default=nw=1:nk=1 "$in"; }
+W=$(probe width); H=$(probe height); rate=$(probe r_frame_rate)
+pixfmt=$(probe pix_fmt); trc=$(probe color_transfer); prim=$(probe color_primaries)
+
+# Output rate: NTSC-style sources go to 59.94, others to 60 (or --fps).
+if [[ -n "$fps" ]]; then outrate="$fps/1"
+elif [[ "$rate" == */1001 ]]; then outrate="60000/1001"
+else outrate="60/1"; fi
+
+hdr=0; [[ "$trc" == smpte2084 || "$trc" == arib-std-b67 ]] && hdr=1
+tenbit=$hdr; [[ "$pixfmt" == *10* ]] && tenbit=1
+fmt=nv12; ffmt=nv12; (( tenbit )) && { fmt=p010; ffmt=p010le; }
+matrix=709; transfer=709
+(( hdr )) && { matrix=2020; [[ "$trc" == smpte2084 ]] && transfer=pq || transfer=hlg; }
+
+# Optional downscale (keeps aspect, even dimensions), done on the GPU while decoding.
+vf=()
+if [[ -n "$maxh" ]] && (( H > maxh )); then
+  W=$(( (W * maxh / H + 1) / 2 * 2 )); H=$maxh
+  vf=(-vf "scale_vt=w=${W}:h=${H},hwdownload,format=${ffmt}")
+  hw=(-hwaccel videotoolbox -hwaccel_output_format videotoolbox_vld)
+else
+  hw=(-hwaccel videotoolbox)
+fi
+
+# Super resolution (Apple VTLowLatencySuperResolutionScaler, 8-bit 4:2:0 only).
+ups="" W0=$W H0=$H
+case "$upscale" in
+  off) ;;
+  auto) if (( hdr )); then :; elif (( H <= 540 )); then ups=2; elif (( H <= 720 )); then ups=1.5; fi ;;
+  *) ups="$upscale" ;;
+esac
+if [[ -n "$ups" ]]; then
+  if size=$("$VTU" --size "${W}x${H}" --scale "$ups" --check 2>/dev/null); then W=${size%x*}; H=${size#*x}
+  else echo "smooth-convert: upscaling x$ups not supported for ${W}x${H}, skipping it" >&2; ups=""; fi
+fi
+(( smooth )) || outrate="$rate"
+(( smooth || ${#ups} )) || { echo "smooth-convert: nothing to do (--no-smooth and no upscaling)" >&2; exit 2; }
+[[ -n "$out" ]] || { (( smooth )) && out="${in:r}.60fps.mkv" || out="${in:r}.upscaled.mkv"; }
+upstage() { if [[ -n "$ups" ]]; then "$VTU" --size "${W0}x${H0}" --format "$fmt" --scale "$ups" --matrix "$matrix" --transfer "$transfer"; else cat; fi; }
+smoothstage() {
+  if (( smooth )); then "$VT" --size "${W}x${H}" --format "$fmt" --in-fps "$rate" --out-fps "$outrate" \
+      --matrix "$matrix" --transfer "$transfer" $quality
+  else cat; fi
+}
+
+# Colour tags go on the frames (setparams); raw video carries none of its own.
+enc=(-c:v hevc_videotoolbox -q:v "$q" -tag:v hvc1)
+if (( hdr )); then
+  tagvf="setparams=range=tv:color_primaries=bt2020:color_trc=${trc}:colorspace=bt2020nc"
+  enc+=(-profile:v main10)
+else
+  tagvf="setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+  (( tenbit )) && enc+=(-profile:v main10)
+fi
+
+echo "smooth-convert: ${W0}x${H0}$([[ -n "$ups" ]] && echo " -> upscaled x$ups to ${W}x${H}") $pixfmt $rate -> $outrate fps, $( (( hdr )) && echo "HDR ($trc)" || echo SDR ), raw $fmt" >&2
+echo "  -> $out" >&2
+
+ffmpeg -nostdin -loglevel error "${hw[@]}" "${ss[@]}" -i "$in" "${dur[@]}" -map 0:v:0 "${vf[@]}" \
+    -f rawvideo -pix_fmt "$ffmt" - \
+  | upstage | smoothstage \
+  | ffmpeg -loglevel error -stats -y \
+      -f rawvideo -pix_fmt "$ffmt" -s "${W}x${H}" -r "$outrate" -i - \
+      "${ss[@]}" "${dur[@]}" -i "$in" \
+      -map 0:v -map '1:a?' -map '1:s?' -c:a copy -c:s copy \
+      -vf "$tagvf" "${enc[@]}" -max_interleave_delta 0 "$out"
+echo "smooth-convert: wrote $out" >&2

@@ -1,0 +1,14 @@
+{
+  "name": "SmoothPlay",
+  "identifier": "local.smoothplay",
+  "version": "0.2.0",
+  "description": "Play the current video smoothed to 60 fps (mpv + MVTools, or Apple ML frame interpolation) and upscale low-resolution video with Apple ML super resolution.",
+  "author": {
+    "name": "SmoothPlay"
+  },
+  "entry": "index.js",
+  "permissions": [
+    "show-osd",
+    "file-system"
+  ]
+}

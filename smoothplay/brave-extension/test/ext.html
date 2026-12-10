@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SmoothPlay extension check</title>
+<style>
+  body { font: 13px system-ui; background: #111; color: #ddd; margin: 16px; }
+  .player { position: relative; width: 960px; height: 540px; background: #000; }
+  .player video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+</style></head>
+<body>
+<p>Extension check: this page does NOT include SmoothPlay; the installed extension must find the video by itself.</p>
+<div class="player"><video id="v" muted loop playsinline autoplay src="media/encanto-480p24.mp4"></video></div>
+<pre id="log"></pre>
+<script>
+// Watches the DOM for the extension's canvas (.smoothplay-canvas): it exists
+// once the extension attached, and is visible only while it is drawing frames.
+const v = document.getElementById("v");
+const q = new URLSearchParams(location.search);
+const samples = [];
+let frames = 0;
+const raf = () => { frames++; requestAnimationFrame(raf); };
+requestAnimationFrame(raf);
+v.play().catch(() => {});
+const t0 = performance.now();
+const iv = setInterval(() => {
+  const c = document.querySelector(".smoothplay-canvas");
+  const st = document.querySelector(".smoothplay-stats");
+  samples.push({ t: Math.round((performance.now() - t0) / 1000), canvas: !!c, visible: c ? c.style.visibility : null,
+    size: c ? [c.width, c.height] : null, playing: !v.paused, ct: +v.currentTime.toFixed(2),
+    stats: st && st.style.display !== "none" ? st.textContent : null });
+  document.getElementById("log").textContent = JSON.stringify(samples[samples.length - 1], null, 1);
+  if (samples.length >= (+q.get("n") || 12)) {
+    clearInterval(iv);
+    window.RESULT = { ua: navigator.userAgent, webgpu: !!navigator.gpu, rafFps: +(frames / ((performance.now() - t0) / 1000)).toFixed(1),
+      visibleFrac: samples.filter((s) => s.visible === "visible").length / samples.length, samples };
+    if (q.has("post")) fetch("/result?page=ext", { method: "POST", body: JSON.stringify(window.RESULT) });
+  }
+}, 1000);
+</script>
+</body></html>

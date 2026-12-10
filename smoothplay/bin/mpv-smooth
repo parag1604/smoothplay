@@ -1,0 +1,16 @@
+#!/bin/zsh
+# mpv with real-time motion interpolation (24/30 fps -> display fps).
+# Usage: mpv-smooth [mpv options] <file or URL>
+#   Ctrl+i  toggle smoothing      Ctrl+Shift+i  high-quality mode
+export PATH="/opt/homebrew/bin:$PATH"
+
+# mpv dlopens VapourSynth's script library; Homebrew keeps it inside the Python package.
+vs_lib=( /opt/homebrew/opt/vapoursynth/libexec/lib/python3*/site-packages/vapoursynth/libvsscript.dylib(N) )
+if [[ -z "$vs_lib" ]]; then
+  echo "mpv-smooth: VapourSynth not found (brew install mpv)" >&2
+  exec mpv "$@"
+fi
+export VSSCRIPT_PATH="${vs_lib[-1]}"
+
+D="$HOME/.config/mpv/smoothplay"
+exec mpv --profile=smooth --script="$D/report-pos.lua" --script="$D/smooth-guard.lua" "$@"

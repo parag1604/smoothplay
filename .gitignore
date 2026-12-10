@@ -1,0 +1,11 @@
+.DS_Store
+
+# Compiled binaries (rebuilt by install.sh)
+smoothplay/videotoolbox/vtbench
+smoothplay/videotoolbox/vt-smooth
+smoothplay/videotoolbox/vt-upscale
+build/
+*.dylib
+
+# Test clips and reference frames (128 MB of film footage)
+smoothplay/brave-extension/test/media/

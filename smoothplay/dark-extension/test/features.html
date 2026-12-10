@@ -1,0 +1,54 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SoftDark features</title>
+<style>
+  :root { --bg: #ffffff; --card: #f6f7f9; --text: #1f2328; --muted: #6b7280; --accent: #0969da; --border: #d0d7de; }
+  body { margin: 0; font: 15px system-ui; background: var(--bg); color: var(--text); }
+  nav { background: #24292f; color: #fff; padding: 12px 20px; }
+  nav a { color: #fff; margin-right: 16px; }
+  main { padding: 20px; max-width: 900px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin: 12px 0; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .muted { color: var(--muted); }
+  a { color: var(--accent); }
+  a:hover { color: #0550ae; background: #ddf4ff; }
+  .btn { background: #2da44e; color: white; border: 0; padding: 8px 14px; border-radius: 6px; }
+  .btn-light { background: #f3f4f6; color: #24292f; border: 1px solid #d0d7de; padding: 8px 14px; border-radius: 6px; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: 10px; }
+  .error { color: #cf222e; }
+  .hero { background: linear-gradient(135deg, #e0f2fe, #fdf4ff); padding: 20px; border-radius: 10px; }
+  table { border-collapse: collapse; } td, th { border: 1px solid #e5e7eb; padding: 6px 10px; } tr:nth-child(even) { background: #fafafa; }
+  code { background: #eff1f3; padding: 2px 4px; border-radius: 4px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #ff3b30; }
+  .badge { display: inline-block; background: #e53935; color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 600; }
+  .badge.blue { background: #1976d2; } .badge.green { background: #2e7d32; } .badge.orange { background: #f57c00; }
+  .tag { background: #e8f0fe; color: #1a73e8; border-radius: 4px; padding: 1px 6px; font-size: 12px; }
+  @media (min-width: 600px) { .wide { background: #eef2ff; } }
+</style></head>
+<body>
+<nav><a href="#">Home</a><a href="#">Papers</a><a href="#">About</a></nav>
+<main>
+  <div class="hero"><h1>Feature test</h1><p class="muted">Muted text via CSS variable. <mark>Highlighted</mark> text.</p></div>
+  <div class="card"><b>Card</b> with border and shadow. <a href="#">A link</a> and a <a href="https://example.com/visited">second link</a>. <code>inline code</code></div>
+  <div class="card wide">Media-query background. <span class="error">Error text.</span></div>
+  <div class="warn">Warning banner with yellow background.</div>
+  <p style="color:#555; background:#fffbe6">Inline-styled paragraph (grey on light yellow).</p>
+  <p><font color="#990000">Legacy font colour.</font></p>
+  <table bgcolor="#ffffff"><tr><th>Score</th><th>Paper</th></tr><tr><td>8</td><td>Attention</td></tr><tr><td>6</td><td>Diffusion</td></tr></table>
+  <p><button class="btn">Primary</button> <button class="btn-light">Secondary</button> <input placeholder="Search…"> <select><option>Option</option></select></p>
+  <svg width="40" height="40" viewBox="0 0 24 24"><path fill="#24292f" d="M12 2a10 10 0 100 20 10 10 0 000-20z"/></svg>
+  <svg width="40" height="40" viewBox="0 0 24 24"><path fill="currentColor" d="M4 4h16v16H4z"/></svg>
+  <p>Notifications <span class="dot"></span> <span class="badge">3</span> <span class="badge blue">New</span> <span class="badge green">Accepted</span> <span class="badge orange">Pending</span> <span class="tag">Tag</span></p>
+  <p id="dyn"></p>
+</main>
+<script src="../content.js"></script><script src="contrast.js"></script>
+<script>
+  // Dynamic content, like single-page apps add later.
+  setTimeout(() => {
+    const d = document.createElement("div"); d.className = "card"; d.id = "late"; d.innerHTML = "Late card <a href='#'>with link</a>";
+    document.querySelector("main").append(d);
+    const st = document.createElement("style"); st.textContent = ".late-style{background:#ffffff;color:#111;border:1px solid #ccc;padding:8px}"; document.head.append(st);
+    const p = document.createElement("p"); p.className = "late-style"; p.id = "late2"; p.textContent = "Late style sheet"; document.querySelector("main").append(p);
+    const s2 = document.createElement("style"); document.head.append(s2); s2.sheet.insertRule(".cssinjs{background:#f0fdf4;color:#14532d;padding:8px}");
+    const q = document.createElement("p"); q.className = "cssinjs"; q.id = "late3"; q.textContent = "CSS-in-JS insertRule"; document.querySelector("main").append(q);
+  }, 800);
+</script>
+</body></html>

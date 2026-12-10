@@ -1,0 +1,95 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SmoothPlay quality test</title>
+<style>
+  body { font: 13px system-ui; background: #111; color: #ddd; margin: 16px; }
+  table { border-collapse: collapse; } td, th { padding: 3px 10px; border-bottom: 1px solid #333; text-align: right; }
+  img, canvas.view { width: 480px; margin: 2px; }
+  pre { white-space: pre-wrap; }
+</style></head>
+<body>
+<h3>Interpolate real frame 1 from frames 0 and 2 (24 fps film sampled at 12 fps), compare with the real frame 1</h3>
+<pre id="log">running…</pre>
+<table id="tab"></table>
+<div id="views"></div>
+<script src="../engine.js?r=3"></script>
+<script>
+const N = 7, W = 1920, H = 1080;
+const log = (s) => (document.getElementById("log").textContent += "\n" + s);
+const load = (src) => new Promise((ok, err) => { const i = new Image(); i.onload = () => ok(i); i.onerror = err; i.src = src; });
+
+function psnr(a, b) {
+  let se = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    for (let c = 0; c < 3; c++) { const d = a[i + c] - b[i + c]; se += d * d; }
+  }
+  const mse = se / (a.length / 4 * 3);
+  return 10 * Math.log10(255 * 255 / mse);
+}
+
+(async () => {
+  try {
+    const gpuCanvas = document.createElement("canvas");
+    gpuCanvas.width = W; gpuCanvas.height = H;
+    const eng = await SmoothPlayEngine.create(gpuCanvas, JSON.parse(new URLSearchParams(location.search).get("opts") || "{}"));
+    eng.configure(W, H);
+    const c2 = document.createElement("canvas"); c2.width = W; c2.height = H;
+    const g = c2.getContext("2d", { willReadFrequently: true });
+    const grab = () => { g.drawImage(gpuCanvas, 0, 0); return g.getImageData(0, 0, W, H).data; };
+    const modes = { interp: 0, blend: 2, repeat: 3 };
+    const rows = [];
+    const tab = document.getElementById("tab");
+    tab.innerHTML = "<tr><th>clip</th><th>motion-comp</th><th>blend</th><th>repeat</th><th>gain vs blend</th><th>ME err</th></tr>";
+    for (let n = 1; n <= N; n++) {
+      const [f0, f1, f2] = await Promise.all([0, 1, 2].map((k) => load(`media/triplets/t${n}_${k}.png`)));
+      const b0 = await createImageBitmap(f0), b2 = await createImageBitmap(f2);
+      g.drawImage(f1, 0, 0); const truth = g.getImageData(0, 0, W, H).data.slice();
+      eng.reset();
+      eng.pushFrame(b0, 0);
+      eng.pushFrame(b2, 1);
+      await eng.device.queue.onSubmittedWorkDone();
+      const p = eng.pairs[0];
+      const r = { err: await eng.readPairError(p) };
+      for (const [name, mode] of Object.entries(modes)) { if (name === "repeat") { /* compare both neighbours */ }
+        eng.renderPair(p, 0.5, [0, 0, W, H], mode);
+        r[name] = psnr(grab(), truth);
+        if (name === "interp" && n <= 7) {
+          const v = document.createElement("canvas"); v.className = "view"; v.width = W; v.height = H;
+          v.getContext("2d").drawImage(gpuCanvas, 0, 0); v.title = `clip ${n} interpolated`;
+          document.getElementById("views").append(v);
+        }
+      }
+      rows.push(r);
+      tab.insertAdjacentHTML("beforeend", `<tr><td>${n}</td><td>${r.interp.toFixed(2)}</td><td>${r.blend.toFixed(2)}</td><td>${r.repeat.toFixed(2)}</td><td>${(r.interp - r.blend).toFixed(2)} dB</td><td>${r.err.toFixed(4)}</td></tr>`);
+    }
+    const avg = (k) => rows.reduce((s, r) => s + r[k], 0) / rows.length;
+
+    // Speed: motion estimation per source frame, and render per output frame.
+    const bmA = await createImageBitmap(await load("media/triplets/t4_0.png"));
+    const bmB = await createImageBitmap(await load("media/triplets/t4_2.png"));
+    eng.reset();
+    eng.pushFrame(bmA, 0); await eng.device.queue.onSubmittedWorkDone();
+    let t0 = performance.now();
+    const NF = 40;
+    for (let i = 1; i <= NF; i++) { eng.pushFrame(i % 2 ? bmB : bmA, i); await eng.device.queue.onSubmittedWorkDone(); }
+    const meMs = (performance.now() - t0) / NF;
+    t0 = performance.now();
+    for (let i = 0; i < 120; i++) eng.renderPair(eng.pairs[1], (i % 10) / 10, [0, 0, W, H], 0);
+    await eng.device.queue.onSubmittedWorkDone();
+    const renderMs = (performance.now() - t0) / 120;
+
+    const summary = { avgPSNR: { interp: +avg("interp").toFixed(2), blend: +avg("blend").toFixed(2), repeat: +avg("repeat").toFixed(2) },
+      upload_plus_ME_ms_per_source_frame: +meMs.toFixed(2), render_ms_per_output_frame_1080p: +renderMs.toFixed(2),
+      me: eng.levelDims[0], blocks: eng.blockDims[0] };
+    window.RESULT = summary;
+    log("RESULT " + JSON.stringify(summary));
+  } catch (e) {
+    window.RESULT = { error: String(e && e.stack || e) };
+    log("ERROR " + (e && e.stack || e));
+  }
+})();
+// POSTBACK: with ?post, send the result to the test server (for browsers without automation).
+(function () { if (!new URLSearchParams(location.search).has("post")) return;
+  const t = setInterval(() => { if (window.RESULT) { clearInterval(t);
+    fetch("/result?page=" + location.pathname, { method: "POST", body: JSON.stringify({ ua: navigator.userAgent, log: document.getElementById("log").textContent.slice(0, 4000), result: window.RESULT }) }); } }, 500); })();
+</script>
+</body></html>

@@ -1,0 +1,68 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SmoothPlay profile</title></head>
+<body style="background:#111;color:#ddd;font:13px system-ui">
+<pre id="log">running…</pre>
+<video id="v" muted playsinline src="media/encanto-action-1080p24.mp4" style="width:480px"></video>
+<script src="../engine.js?r=3"></script>
+<script>
+// Splits per-source-frame cost into upload (copyExternalImageToTexture) and
+// motion search, for ImageBitmap and <video> sources.
+const log = (s) => (document.getElementById("log").textContent += "\n" + s);
+(async () => {
+  try {
+    const v = document.getElementById("v");
+    await v.play(); await new Promise((r) => setTimeout(r, 1500)); v.pause();
+    const c = document.createElement("canvas"); c.width = 1920; c.height = 1080;
+    const eng = await SmoothPlayEngine.create(c);
+    eng.configure(1920, 1080);
+    const d = eng.device, K = 30;
+    const bmp = await createImageBitmap(v);
+    const tex = d.createTexture({ size: [1920, 1080], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+    const time = async (fn) => { await fn(); await d.queue.onSubmittedWorkDone(); const t0 = performance.now();
+      for (let i = 0; i < K; i++) { await fn(); await d.queue.onSubmittedWorkDone(); } return +((performance.now() - t0) / K).toFixed(2); };
+    const r = {};
+    r.upload_bitmap = await time(() => d.queue.copyExternalImageToTexture({ source: bmp }, { texture: tex }, [1920, 1080]));
+    r.upload_video = await time(() => d.queue.copyExternalImageToTexture({ source: v }, { texture: tex }, [1920, 1080]));
+    let i = 0;
+    r.push_bitmap = await time(() => eng.pushFrame(bmp, i++));
+    r.push_video = await time(() => eng.pushFrame(v, i++));
+    // Motion search only: re-run pushFrame's GPU work without the upload by
+    // timing a pushFrame from a tiny copy (difference = upload).
+    r.empty_submit = await time(() => d.queue.submit([d.createCommandEncoder().finish()]));
+    // Throughput: K frames back to back, one wait at the end (how playback runs).
+    const thr = async (src) => { await d.queue.onSubmittedWorkDone(); const t0 = performance.now();
+      for (let k = 0; k < K; k++) eng.pushFrame(src, i++); await d.queue.onSubmittedWorkDone(); return +((performance.now() - t0) / K).toFixed(2); };
+    r.thr_push_bitmap = await thr(bmp);
+    r.thr_push_video = await thr(v);
+    r.thr_upload_video = await (async () => { await d.queue.onSubmittedWorkDone(); const t0 = performance.now();
+      for (let k = 0; k < K; k++) d.queue.copyExternalImageToTexture({ source: v }, { texture: tex }, [1920, 1080]);
+      await d.queue.onSubmittedWorkDone(); return +((performance.now() - t0) / K).toFixed(2); })();
+    // Per-pass timing (throughput, K dispatches each).
+    const pass1 = async (pipe, bg, wx, wy) => { await d.queue.onSubmittedWorkDone(); const t0 = performance.now();
+      for (let k = 0; k < K; k++) { const e = d.createCommandEncoder(); const p = e.beginComputePass(); p.setPipeline(pipe); p.setBindGroup(0, bg); p.dispatchWorkgroups(wx, wy); p.end(); d.queue.submit([e.finish()]); }
+      await d.queue.onSubmittedWorkDone(); return +((performance.now() - t0) / K).toFixed(2); };
+    const L = eng.levelDims, B = eng.blockDims, s0 = eng.history[0].slot, s1 = eng.history[1].slot;
+    r.pass_luma = await pass1(eng.lumaPipe, eng.lumaBG[s1], Math.ceil(L[0][0] / 8), Math.ceil(L[0][1] / 8));
+    r.pass_down1 = await pass1(eng.downPipe, eng.downBG[s1][0], Math.ceil(L[1][0] / 8), Math.ceil(L[1][1] / 8));
+    for (let l = L.length - 1; l >= 0; l--) {
+      const bg = d.createBindGroup({ layout: eng.meBGL, entries: [
+        { binding: 0, resource: { buffer: eng.meUBO[1][l] } },
+        { binding: 1, resource: eng.pyr[s0][l].createView() }, { binding: 2, resource: eng.pyr[s1][l].createView() },
+        { binding: 3, resource: (l === L.length - 1 ? eng.dummyField : eng.raw[0][l + 1]).createView() },
+        { binding: 4, resource: eng.final[0][eng.lastFieldOf].createView() },
+        { binding: 5, resource: eng.raw[0][l].createView() }] });
+      r["pass_me_L" + l] = l === L.length - 1 ? await pass1(eng.meTopPipe, bg, B[l][0], B[l][1])
+        : await pass1(eng.mePipe, bg, Math.ceil(B[l][0] / 8), Math.ceil(B[l][1] / 8));
+    }
+    r.pass_smooth = await pass1(eng.smoothPipe, d.createBindGroup({ layout: eng.smoothBGL, entries: [
+      { binding: 0, resource: eng.raw[0][0].createView() }, { binding: 1, resource: eng.final[0][eng.nextField].createView() },
+      { binding: 2, resource: { buffer: eng.statBufs[eng.nextField] } }] }), Math.ceil(B[0][0] / 8), Math.ceil(B[0][1] / 8));
+    window.RESULT = r;
+    log("RESULT " + JSON.stringify(r));
+  } catch (e) { window.RESULT = { error: String(e.stack || e) }; log("ERROR " + e); }
+})();
+(function () { if (!new URLSearchParams(location.search).has("post")) return;
+  const t = setInterval(() => { if (window.RESULT) { clearInterval(t);
+    fetch("/result?page=" + location.pathname, { method: "POST", body: JSON.stringify({ result: window.RESULT }) }); } }, 500); })();
+</script>
+</body></html>

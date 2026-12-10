@@ -1,0 +1,41 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SmoothPlay cross-origin test</title>
+<style>
+  body { font: 13px system-ui; background: #111; color: #ddd; margin: 16px; }
+  .player { position: relative; width: 960px; height: 540px; background: #000; }
+  .player video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+</style></head>
+<body>
+<p>Video from another origin. <code>?src=</code> picks it; <code>?inline</code> includes SmoothPlay in the page (no extension).</p>
+<div class="player"><video id="v" muted loop playsinline autoplay></video></div>
+<pre id="log"></pre>
+<script>
+  const q = new URLSearchParams(location.search);
+  const v = document.getElementById("v");
+  v.src = q.get("src") || "http://127.0.0.1:8772/media/encanto-480p24.mp4";
+  v.play().catch(() => {});
+  if (q.has("inline")) for (const s of ["../engine.js", "../upscale-models.js", "../upscaler.js", "../content.js"]) document.write(`<script src="${s}"><\/script>`);
+</script>
+<script>
+  // Report what happened: the extension's canvas in the DOM, playback position
+  // (did a CORS reload resume where it was?), and the crossorigin attribute.
+  const samples = []; const t0 = performance.now();
+  const ev = { loadstart: 0, error: 0, emptied: 0 };
+  for (const k in ev) v.addEventListener(k, () => ev[k]++);
+  const iv = setInterval(() => {
+    const c = document.querySelector(".smoothplay-canvas");
+    const sm = window.__smoothplay ? [...__smoothplay.smoothers.values()][0] : null;
+    samples.push({ t: Math.round((performance.now() - t0) / 1000), canvas: !!c, visible: c ? c.style.visibility : null,
+      ct: +v.currentTime.toFixed(2), paused: v.paused, crossOrigin: v.crossOrigin, state: sm ? sm.state : (v.dataset.smoothplayState || null), failed: sm ? sm.failed : null, ev: { ...ev }, cors: v.dataset.smoothplayCors || null });
+    document.getElementById("log").textContent = JSON.stringify(samples[samples.length - 1]);
+    if (samples.length >= (+q.get("n") || 10)) {
+      clearInterval(iv);
+      window.RESULT = { samples, visibleFrac: samples.filter((s) => s.visible === "visible").length / samples.length };
+      // Is the extension's "allow CORS" header rule active for the video host?
+      fetch(v.currentSrc, { headers: { Range: "bytes=0-1" }, cache: "no-store" })
+        .then((r) => { window.RESULT.corsFetch = "ok " + r.status; }, (e) => { window.RESULT.corsFetch = "blocked"; })
+        .finally(() => { if (q.has("post")) fetch("/result?page=xorigin", { method: "POST", body: JSON.stringify(window.RESULT) }); });
+    }
+  }, 1000);
+</script>
+</body></html>

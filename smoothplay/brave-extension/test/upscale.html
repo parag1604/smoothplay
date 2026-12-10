@@ -1,0 +1,147 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SmoothPlay upscale test</title>
+<style>
+  body { font: 13px system-ui; background: #111; color: #ddd; margin: 16px; }
+  table { border-collapse: collapse; margin: 8px 0; } td, th { padding: 3px 10px; border-bottom: 1px solid #333; text-align: right; }
+  #crops canvas { width: 384px; height: 216px; margin: 2px; image-rendering: pixelated; }
+  #crops div { display: inline-block; text-align: center; font-size: 11px; }
+  pre { white-space: pre-wrap; }
+</style></head>
+<body>
+<h3>2× upscale of 960×540 frames (Encanto animation, and live camera footage), compared with the real 1920×1080 frames</h3>
+<pre id="log">running…</pre>
+<div id="tables"></div>
+<div id="crops"></div>
+<script src="upscale-models-all.js"></script>
+<script src="../upscaler.js?r=2"></script>
+<script>
+const N = 12, W = 960, H = 540;
+const q = new URLSearchParams(location.search);
+const METHODS = (q.get("m") || "bilinear,bicubic,fsr,fsrcnnx8,fsrcnnx16,a4k_s,a4k_m,a4k_l").split(",");
+const log = (s) => (document.getElementById("log").textContent += "\n" + s);
+const load = (src) => new Promise((ok, err) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => err(new Error(src)); i.src = src; });
+
+function lumaOf(px) { const n = px.length / 4, y = new Float32Array(n);
+  for (let i = 0; i < n; i++) y[i] = 0.2126 * px[4 * i] + 0.7152 * px[4 * i + 1] + 0.0722 * px[4 * i + 2]; return y; }
+function psnr(a, b, border) { // luma, ignoring a border
+  let se = 0, n = 0; const w = 1920, h = 1080;
+  for (let y = border; y < h - border; y++) for (let x = border; x < w - border; x++) { const d = a[y * w + x] - b[y * w + x]; se += d * d; n++; }
+  return 10 * Math.log10(255 * 255 / (se / n));
+}
+function ssim(a, b) { // 8x8 blocks, luma
+  const w = 1920, h = 1080, C1 = (0.01 * 255) ** 2, C2 = (0.03 * 255) ** 2; let s = 0, n = 0;
+  for (let by = 0; by + 8 <= h; by += 8) for (let bx = 0; bx + 8 <= w; bx += 8) {
+    let ma = 0, mb = 0; for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const i = (by + y) * w + bx + x; ma += a[i]; mb += b[i]; }
+    ma /= 64; mb /= 64; let va = 0, vb = 0, cv = 0;
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const i = (by + y) * w + bx + x; const da = a[i] - ma, db = b[i] - mb; va += da * da; vb += db * db; cv += da * db; }
+    va /= 63; vb /= 63; cv /= 63;
+    s += ((2 * ma * mb + C1) * (2 * cv + C2)) / ((ma * ma + mb * mb + C1) * (va + vb + C2)); n++;
+  }
+  return s / n;
+}
+
+(async () => {
+  try {
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+    const device = await adapter.requestDevice();
+    device.onuncapturederror = (e) => log("GPU error: " + e.error.message);
+    const T = GPUTextureUsage;
+    const srcTex = device.createTexture({ size: [W, H], format: "rgba8unorm", usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT });
+    const dstTex = device.createTexture({ size: [2 * W, 2 * H], format: "rgba8unorm", usage: T.STORAGE_BINDING | T.COPY_SRC | T.TEXTURE_BINDING });
+    const rb = device.createBuffer({ size: 1920 * 1080 * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const c2 = document.createElement("canvas"); c2.width = 1920; c2.height = 1080;
+    const g = c2.getContext("2d", { willReadFrequently: true });
+
+    const ups = {};
+    for (const m of METHODS) {
+      const t0 = performance.now();
+      device.pushErrorScope("validation");
+      ups[m] = await SmoothPlayUpscaler.create(device, m); ups[m].configure(W, H);
+      const err = await device.popErrorScope();
+      if (err) throw new Error(m + ": " + err.message);
+      log(`${m}: pipelines ${(performance.now() - t0).toFixed(0)} ms`);
+    }
+    async function runRead(m) {
+      const enc = device.createCommandEncoder();
+      ups[m].encode(enc, srcTex, dstTex);
+      enc.copyTextureToBuffer({ texture: dstTex }, { buffer: rb, bytesPerRow: 1920 * 4 }, [1920, 1080]);
+      device.queue.submit([enc.finish()]);
+      await rb.mapAsync(GPUMapMode.READ);
+      const px = new Uint8Array(rb.getMappedRange()).slice();
+      rb.unmap();
+      return px;
+    }
+
+    const res = {}; // res[set][m] = [{psnr, ssim}]
+    const cropAt = { set: q.get("crop") || "web", n: +(q.get("n") || 5) };
+    const SETS = [["clean", "", 12], ["web", "", 12], ["live_clean", "live_", 6], ["live_web", "live_", 6]];
+    for (const [set, pre, cnt] of SETS) {
+      res[set] = {};
+      for (const m of METHODS) res[set][m] = [];
+      for (let n = 1; n <= cnt; n++) {
+        const [lr, gt] = await Promise.all([load(`media/up/${set}${n}.png`), load(`media/up/${pre}gt${n}.png`)]);
+        g.drawImage(gt, 0, 0); const truth = lumaOf(g.getImageData(0, 0, 1920, 1080).data);
+        device.queue.copyExternalImageToTexture({ source: await createImageBitmap(lr) }, { texture: srcTex }, [W, H]);
+        for (const m of METHODS) {
+          const px = await runRead(m);
+          const y = lumaOf(px);
+          res[set][m].push({ psnr: psnr(y, truth, 4), ssim: ssim(y, truth) });
+          if (set === cropAt.set && n === cropAt.n) {
+            const id = new ImageData(new Uint8ClampedArray(px.buffer), 1920, 1080);
+            const cv = document.createElement("canvas"); cv.width = 384; cv.height = 216;
+            const full = new OffscreenCanvas(1920, 1080); full.getContext("2d").putImageData(id, 0, 0);
+            cv.getContext("2d").drawImage(full, 760, 380, 384, 216, 0, 0, 384, 216);
+            const div = document.createElement("div"); div.append(cv, document.createElement("br"), m);
+            document.getElementById("crops").append(div);
+          }
+        }
+        if (set === cropAt.set && n === cropAt.n) {
+          const cv = document.createElement("canvas"); cv.width = 384; cv.height = 216;
+          cv.getContext("2d").drawImage(gt, 760, 380, 384, 216, 0, 0, 384, 216);
+          const div = document.createElement("div"); div.append(cv, document.createElement("br"), "original 1080p");
+          document.getElementById("crops").append(div);
+        }
+      }
+    }
+
+    // Speed: GPU time per frame, 960x540 -> 1920x1080 and 854x480 -> 1708x960.
+    const speed = {};
+    for (const [w, h] of [[960, 540], [854, 480]]) {
+      const s = device.createTexture({ size: [w, h], format: "rgba8unorm", usage: T.TEXTURE_BINDING | T.COPY_DST });
+      const dd = device.createTexture({ size: [2 * w, 2 * h], format: "rgba8unorm", usage: T.STORAGE_BINDING });
+      for (const m of METHODS) {
+        const u = await SmoothPlayUpscaler.create(device, m); u.configure(w, h);
+        for (let i = 0; i < 5; i++) { const e = device.createCommandEncoder(); u.encode(e, s, dd); device.queue.submit([e.finish()]); }
+        await device.queue.onSubmittedWorkDone();
+        const K = 40, t0 = performance.now();
+        for (let i = 0; i < K; i++) { const e = device.createCommandEncoder(); u.encode(e, s, dd); device.queue.submit([e.finish()]); }
+        await device.queue.onSubmittedWorkDone();
+        (speed[m] ||= {})[`${h}p`] = +((performance.now() - t0) / K).toFixed(2);
+        u.destroy();
+      }
+    }
+
+    const avg = (a, k) => a.reduce((s, r) => s + r[k], 0) / a.length;
+    const summary = {};
+    let html = "<table><tr><th>method</th>" + SETS.map(([s]) => `<th>${s} PSNR-Y</th><th>SSIM</th>`).join("") + "<th>ms 540p→1080p</th><th>ms 480p→960p</th></tr>";
+    for (const m of METHODS) {
+      const r = { ms540: speed[m]["540p"], ms480: speed[m]["480p"] };
+      for (const [s] of SETS) { r[s] = +avg(res[s][m], "psnr").toFixed(2); r[s + "_ssim"] = +avg(res[s][m], "ssim").toFixed(4); }
+      summary[m] = r;
+      html += `<tr><td>${m}</td>` + SETS.map(([s]) => `<td>${r[s]}</td><td>${r[s + "_ssim"]}</td>`).join("") + `<td>${r.ms540}</td><td>${r.ms480}</td></tr>`;
+    }
+    document.getElementById("tables").innerHTML = html + "</table>";
+    window.PER = res;
+    window.RESULT = summary;
+    log("RESULT " + JSON.stringify(summary));
+  } catch (e) {
+    window.RESULT = { error: String(e && e.stack || e) };
+    log("ERROR " + (e && e.stack || e));
+  }
+})();
+// POSTBACK: with ?post, send the result to the test server (for browsers without automation).
+(function () { if (!new URLSearchParams(location.search).has("post")) return;
+  const t = setInterval(() => { if (window.RESULT) { clearInterval(t);
+    fetch("/result?page=" + location.pathname, { method: "POST", body: JSON.stringify({ ua: navigator.userAgent, log: document.getElementById("log").textContent.slice(0, 4000), result: window.RESULT }) }); } }, 500); })();
+</script>
+</body></html>

@@ -1,0 +1,35 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 13px system-ui, sans-serif; width: 260px; margin: 12px; }
+  h1 { font-size: 15px; margin: 0 0 10px; }
+  label { display: flex; align-items: center; gap: 8px; margin: 7px 0; }
+  select { margin-left: auto; }
+  #status { margin-top: 10px; padding: 8px; border-radius: 6px; background: rgba(127,127,127,.15); font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
+  .hint { color: GrayText; font-size: 11px; margin-top: 8px; }
+</style></head>
+<body>
+  <h1>SmoothPlay</h1>
+  <label><input type="checkbox" id="enabled"> SmoothPlay on</label>
+  <label><input type="checkbox" id="audioSync"> Delay audio to match (lip-sync)</label>
+  <label><input type="checkbox" id="showStats"> Show stats on video</label>
+  <label>Mode
+    <select id="mode">
+      <option value="0">Motion interpolation</option>
+      <option value="2">Frame blending</option>
+      <option value="3">Off (upscale only)</option>
+      <option value="1">Debug: motion vectors</option>
+    </select>
+  </label>
+  <label>Upscale low-res video
+    <select id="upscale">
+      <option value="quality">Quality (AI)</option>
+      <option value="fast">Fast (FSR)</option>
+      <option value="off">Off</option>
+    </select>
+  </label>
+  <div id="status">…</div>
+  <div class="hint">Shortcut: ⌥⇧S turns SmoothPlay on/off. Upscaling applies to videos of 720p or less shown larger than their size (2×). Changes apply instantly.</div>
+  <script src="popup.js"></script>
+</body></html>

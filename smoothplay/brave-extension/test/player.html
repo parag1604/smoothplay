@@ -1,0 +1,54 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SmoothPlay player test</title>
+<style>
+  body { font: 13px system-ui; background: #111; color: #ddd; margin: 16px; }
+  .player { position: relative; width: 960px; height: 540px; background: #000; }
+  .player video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  .controls { position: absolute; bottom: 0; left: 0; right: 0; height: 36px; background: linear-gradient(transparent, rgba(0,0,0,.7)); color: #fff; padding: 8px; box-sizing: border-box; }
+</style></head>
+<body>
+<p>Player mock (YouTube-like structure: absolutely positioned video, controls on top).
+  <select id="src"><option>encanto-action-1080p24.mp4</option><option>encanto-1080p24.mp4</option><option>encanto-480p24.mp4</option><option>encanto-480p60.mp4</option></select>
+  <select id="up"><option>quality</option><option>fast</option><option>off</option></select>
+  <select id="mode"><option value="0">interpolate</option><option value="1">debug vectors</option><option value="2">blend</option><option value="3">off (repeat)</option></select>
+</p>
+<div class="player">
+  <video id="v" muted loop playsinline></video>
+  <div class="controls">▶ fake controls (must stay above the canvas)</div>
+</div>
+<script src="../engine.js?r=3"></script>
+<script src="../upscale-models.js"></script>
+<script src="../upscaler.js?r=2"></script>
+<script src="../content.js"></script>
+<script>
+  const v = document.getElementById("v");
+  const sel = document.getElementById("src");
+  const load = () => { v.src = "media/" + sel.value; v.play(); };
+  if (new URLSearchParams(location.search).get("src")) sel.value = new URLSearchParams(location.search).get("src");
+  document.getElementById("up").onchange = (e) => __smoothplay.setSettings({ upscale: e.target.value });
+  sel.onchange = load;
+  document.getElementById("mode").onchange = (e) => __smoothplay.setSettings({ mode: +e.target.value });
+  __smoothplay.setSettings({ showStats: true, audioSync: false });
+  load();
+  // Measurement hook: frames output vs wall time, and t-phase sequence.
+  window.measure = async (sec = 10) => {
+    const s = [...__smoothplay.smoothers.values()][0];
+    const ts = [], phases = [];
+    let n = 0, smoothing = 0;
+    const t0 = performance.now();
+    await new Promise((done) => {
+      const tick = (t) => {
+        n++; ts.push(t);
+        if (s.state === "smoothing" || s.state === "upscaling only") { smoothing++; phases.push(+s.lastT.toFixed(2)); }
+        if (t - t0 < sec * 1000) requestAnimationFrame(tick); else done();
+      };
+      requestAnimationFrame(tick);
+    });
+    const dts = ts.slice(1).map((x, i) => x - ts[i]);
+    const long = dts.filter((d) => d > 25).length;
+    return { rafFps: +(n / sec).toFixed(1), smoothingFrac: +(smoothing / n).toFixed(3), longFrames: long,
+      srcFps: +s.srcFps.toFixed(3), meMs: +s.engine.stats.meMs.toFixed(2), state: s.state,
+      canvas: [s.canvas.width, s.canvas.height], frame: [s.engine.inW, s.engine.inH, s.engine.srcW, s.engine.srcH], up: s.upActive ? s.up.method : null, upFailed: s.upFailed, phaseSample: phases.slice(0, 25).join(" ") };
+  };
+</script>
+</body></html>

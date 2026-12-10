@@ -1,0 +1,49 @@
+{
+  "manifest_version": 3,
+  "name": "SmoothPlay",
+  "version": "0.3.0",
+  "description": "Real-time motion interpolation for web video (24/30 fps to your display rate) plus 2x upscaling of low-resolution video, using WebGPU.",
+  "permissions": [
+    "storage",
+    "declarativeNetRequest"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "SmoothPlay"
+  },
+  "icons": {
+    "128": "icon128.png",
+    "48": "icon48.png",
+    "16": "icon16.png"
+  },
+  "commands": {
+    "toggle-smoothing": {
+      "suggested_key": {
+        "default": "Alt+Shift+S",
+        "mac": "Alt+Shift+S"
+      },
+      "description": "Turn smoothing on/off"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "engine.js",
+        "upscale-models.js",
+        "upscaler.js",
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}

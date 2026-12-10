@@ -1,0 +1,1 @@
+<!doctype html><title>gpu check</title><pre id=o>checking</pre><script>(async()=>{const a=await navigator.gpu?.requestAdapter();const i=a&&(a.info||{});document.getElementById("o").textContent=JSON.stringify({gpu:!!navigator.gpu,adapter:!!a,vendor:i.vendor,arch:i.architecture,features:a?[...a.features]:[],ua:navigator.userAgent},null,1)})()</script>
